@@ -176,6 +176,12 @@ var (
 			DefaultBitRate: 0,
 			Command:        "ffmpeg -ss %t -i %s -map 0:a:0 -map_metadata 0 -map_metadata 0:s:a:0 -v 0 -c:a flac -f flac -",
 		},
+		{
+			Name:           "matroska audio (copy)",
+			TargetFormat:   "mka",
+			DefaultBitRate: 0,
+			Command:        "ffmpeg -ss %t -i %s -map 0:a:0 -map_metadata 0 -map_metadata 0:s:a:0 -v 0 -c:a copy -f matroska -",
+		},
 	}
 )
 

@@ -366,6 +366,7 @@ var formatCodecMap = map[string]string{
 	"opus": "libopus",
 	"aac":  "aac",
 	"flac": "flac",
+	"mka":  "copy",
 }
 
 // formatOutputMap maps target format to ffmpeg output format flag (-f).
@@ -374,6 +375,7 @@ var formatOutputMap = map[string]string{
 	"opus": "opus",
 	"aac":  "adts",
 	"flac": "flac",
+	"mka":  "matroska",
 }
 
 // defaultCommands is used to detect whether a user has customized their transcoding command.
@@ -411,14 +413,18 @@ func buildDynamicArgs(opts TranscodeOptions) []string {
 	// adts (AAC) output cannot hold tags, so these are a no-op there.
 	args = append(args, "-map_metadata", "0", "-map_metadata", "0:s:a:0")
 
-	if codec, ok := formatCodecMap[opts.Format]; ok {
+	codec, hasCodec := formatCodecMap[opts.Format]
+	if hasCodec {
 		args = append(args, "-c:a", codec)
 	}
+	isStreamCopy := codec == "copy"
 
-	if opts.BitRate > 0 {
+	if opts.BitRate > 0 && !isStreamCopy {
 		args = append(args, "-b:a", strconv.Itoa(opts.BitRate)+"k")
 	}
-	args = injectDynamicAudioFlags(args, opts)
+	if !isStreamCopy {
+		args = injectDynamicAudioFlags(args, opts)
+	}
 
 	args = append(args, "-v", "0")
 

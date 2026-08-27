@@ -93,6 +93,9 @@ var _ = Describe("ffmpeg", func() {
 		It("returns true for known default flac command", func() {
 			Expect(isDefaultCommand("flac", "ffmpeg -ss %t -i %s -map 0:a:0 -map_metadata 0 -map_metadata 0:s:a:0 -v 0 -c:a flac -f flac -")).To(BeTrue())
 		})
+		It("returns true for known default mka (copy) command", func() {
+			Expect(isDefaultCommand("mka", "ffmpeg -ss %t -i %s -map 0:a:0 -map_metadata 0 -map_metadata 0:s:a:0 -v 0 -c:a copy -f matroska -")).To(BeTrue())
+		})
 		It("returns false for a custom command", func() {
 			Expect(isDefaultCommand("mp3", "ffmpeg -i %s -b:a %bk -custom-flag -f mp3 -")).To(BeFalse())
 		})
@@ -233,6 +236,26 @@ var _ = Describe("ffmpeg", func() {
 				BitDepth: 1,
 			})
 			Expect(args).ToNot(ContainElement("-sample_fmt"))
+		})
+
+		It("builds mka args as a plain stream copy, ignoring bitrate/samplerate/channels", func() {
+			args := buildDynamicArgs(TranscodeOptions{
+				Format:     "mka",
+				FilePath:   "/music/file.mkv",
+				BitRate:    256,
+				SampleRate: 48000,
+				Channels:   2,
+				BitDepth:   24,
+			})
+			Expect(args).To(Equal([]string{
+				"ffmpeg", "-i", "/music/file.mkv",
+				"-map", "0:a:0",
+				"-map_metadata", "0", "-map_metadata", "0:s:a:0",
+				"-c:a", "copy",
+				"-v", "0",
+				"-f", "matroska",
+				"-",
+			}))
 		})
 
 		DescribeTable("omits -sample_fmt for lossy formats even when bit depth >= 16",
