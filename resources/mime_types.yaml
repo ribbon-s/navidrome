@@ -28,7 +28,8 @@ types:
   .wv: audio/x-wavpack 
   .wvp: audio/x-wavpack 
   .tak: audio/tak 
-  .mka: audio/x-matroska 
+  .mka: audio/x-matroska
+  .mkv: audio/x-matroska
 
 # Image
   .gif: image/gif
