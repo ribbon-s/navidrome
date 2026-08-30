@@ -58,4 +58,22 @@ var _ = Describe("File Types()", func() {
 			Expect(model.IsValidPlaylist("testm3u")).To(BeFalse())
 		})
 	})
+
+	Describe("IsMatroskaContainer()", func() {
+		It("returns true for mkv", func() {
+			Expect(model.IsMatroskaContainer("mkv")).To(BeTrue())
+		})
+
+		It("returns true for mka", func() {
+			Expect(model.IsMatroskaContainer("mka")).To(BeTrue())
+		})
+
+		It("is case-insensitive", func() {
+			Expect(model.IsMatroskaContainer("MKV")).To(BeTrue())
+		})
+
+		It("returns false for a non-Matroska suffix", func() {
+			Expect(model.IsMatroskaContainer("mp3")).To(BeFalse())
+		})
+	})
 })
