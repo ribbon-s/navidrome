@@ -45,6 +45,13 @@ type AudioProbeResult struct {
 
 type FFmpeg interface {
 	Transcode(ctx context.Context, opts TranscodeOptions) (io.ReadCloser, error)
+	// CopyAudioOnly stream-copies just the first audio stream of filePath into a
+	// Matroska wrapper — no re-encode, no video or subtitle streams. It exists to
+	// serve raw playback of containers (e.g. .mkv) that may carry a video stream
+	// alongside the audio. Unlike Transcode, this is not reachable through a
+	// client-requested format string or DB-customizable command — the intent is
+	// "raw" streaming, not a selectable transcoding target.
+	CopyAudioOnly(ctx context.Context, filePath string, offset int) (io.ReadCloser, error)
 	ExtractImage(ctx context.Context, path string) (io.ReadCloser, error)
 	ConvertAnimatedImage(ctx context.Context, reader io.Reader, maxSize int, quality int) (io.ReadCloser, error)
 	Probe(ctx context.Context, files []string) (string, error)
@@ -129,6 +136,21 @@ func (e *ffmpeg) ExtractImage(ctx context.Context, path string) (io.ReadCloser, 
 		return nil, err
 	}
 	args := createFFmpegCommand(extractImageCmd, path, 0, 0)
+	return e.start(ctx, args)
+}
+
+func (e *ffmpeg) CopyAudioOnly(ctx context.Context, filePath string, offset int) (io.ReadCloser, error) {
+	if _, err := ffmpegCmd(); err != nil {
+		return nil, err
+	}
+	if err := fileExists(filePath); err != nil {
+		return nil, err
+	}
+	// Reuses the "mka" case of buildDynamicArgs (-map 0:a:0, stream-copy, matroska
+	// output) without going through the Format-string/DB-command dispatch in
+	// Transcode — "mka" here is purely an internal key into formatCodecMap/
+	// formatOutputMap, not a client-requestable transcoding target.
+	args := buildDynamicArgs(TranscodeOptions{Format: "mka", FilePath: filePath, Offset: offset})
 	return e.start(ctx, args)
 }
 

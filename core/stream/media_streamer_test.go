@@ -31,6 +31,7 @@ var _ = Describe("MediaStreamer", func() {
 		ds = &tests.MockDataStore{MockedTranscoding: &tests.MockTranscodingRepo{}}
 		ds.MediaFile(ctx).(*tests.MockMediaFileRepo).SetData(model.MediaFiles{
 			{ID: "123", Path: "tests/fixtures/test.mp3", Suffix: "mp3", BitRate: 128, Duration: 257.0},
+			{ID: "456", Path: "tests/fixtures/test.mkv", Suffix: "mkv", BitRate: 128, Duration: 257.0},
 		})
 		testCache := stream.NewTranscodingCache()
 		Eventually(func() bool { return testCache.Available(context.TODO()) }).Should(BeTrue())
@@ -57,6 +58,17 @@ var _ = Describe("MediaStreamer", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(s.Seekable()).To(BeTrue())
 		})
+		It("routes raw .mkv requests through the audio-only copy-remux instead of a plain file open", func() {
+			mkv, err := ds.MediaFile(ctx).Get("456")
+			Expect(err).ToNot(HaveOccurred())
+
+			s, err := streamer.NewStream(ctx, mkv, stream.Request{Format: "raw"})
+			Expect(err).ToNot(HaveOccurred())
+			defer s.Close()
+			Expect(s.Seekable()).To(BeFalse())
+			Expect(s.Name()).To(HaveSuffix(".mka"))
+		})
+
 		It("returns a NON seekable stream if transcode is required", func() {
 			s, err := streamer.NewStream(ctx, mf, stream.Request{Format: "mp3", BitRate: 64})
 			Expect(err).To(BeNil())

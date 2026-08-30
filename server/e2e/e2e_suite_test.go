@@ -369,6 +369,10 @@ func (n noopFFmpeg) ExtractImage(context.Context, string) (io.ReadCloser, error)
 	return nil, errors.New("noop ffmpeg: extract image not supported")
 }
 
+func (n noopFFmpeg) CopyAudioOnly(context.Context, string, int) (io.ReadCloser, error) {
+	return nil, errors.New("noop ffmpeg: copy audio only not supported")
+}
+
 func (n noopFFmpeg) Probe(context.Context, []string) (string, error) {
 	return "", nil
 }
