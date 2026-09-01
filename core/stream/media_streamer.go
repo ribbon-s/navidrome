@@ -98,6 +98,16 @@ func (ms *mediaStreamer) NewStream(ctx context.Context, mf *model.MediaFile, req
 	if rawMatroskaAudio {
 		format = "mka"
 		s.format = format
+		// bitRate was zeroed above under the assumption that raw streaming is
+		// always seekable (os.Open gives a real file handle, so Serve() gets
+		// Content-Length from http.ServeContent and never consults
+		// EstimatedContentLength). This path breaks that assumption — it's
+		// non-seekable while the remux is live in the transcoding cache — so
+		// a client requesting estimateContentLength would otherwise get a
+		// misleading "Content-Length: 0" instead of no header at all. Use the
+		// source's own (scan-time-corrected) bit rate as the estimate basis.
+		bitRate = mf.BitRate
+		s.bitRate = bitRate
 	}
 
 	if format == "raw" {

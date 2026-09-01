@@ -67,6 +67,13 @@ var _ = Describe("MediaStreamer", func() {
 			defer s.Close()
 			Expect(s.Seekable()).To(BeFalse())
 			Expect(s.Name()).To(HaveSuffix(".mka"))
+
+			// Non-seekable means Serve() would actually consult
+			// EstimatedContentLength() (unlike a normal seekable raw stream,
+			// which gets its Content-Length from http.ServeContent and never
+			// calls it). It must reflect the source's real bit rate (128),
+			// not the 0 that "raw" normally forces.
+			Expect(s.EstimatedContentLength()).To(Equal(int(mkv.Duration * 128 / 8 * 1024)))
 		})
 
 		It("returns a NON seekable stream if transcode is required", func() {
