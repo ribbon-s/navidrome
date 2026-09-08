@@ -7,6 +7,10 @@ import clsx from 'clsx'
 import { calculateGain } from '../utils/calculateReplayGain'
 
 const llFormats = new Set(config.losslessFormats.split(','))
+// Matroska's own bit_rate is file_size*8/duration, i.e. the whole container
+// (video + audio) for library sources that are actually downloaded videos —
+// there's no reliable per-file number to show, so hide it rather than mislead.
+const noBitrateFormats = new Set(['MKV', 'MKA'])
 const placeholder = 'N/A'
 
 const useStyle = makeStyles(
@@ -37,7 +41,7 @@ export const QualityInfo = ({
   if (suffix) {
     suffix = suffix.toUpperCase()
     info = suffix
-    if (!llFormats.has(suffix) && bitRate > 0) {
+    if (!llFormats.has(suffix) && !noBitrateFormats.has(suffix) && bitRate > 0) {
       info += ' ' + bitRate
     }
   }
