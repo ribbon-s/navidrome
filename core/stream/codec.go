@@ -88,3 +88,26 @@ func codecMaxChannels(codec string) int {
 	}
 	return 0
 }
+
+// codecMaxBitrate returns the hard maximum encodable bitrate (kbps) for a
+// codec's encoder. Returns 0 if the codec has no hard limit (or is unknown).
+// Without this cap, a lossy-to-lossy transcode carries src.Bitrate straight
+// through as the target bitrate (see computeBitrate); an inflated source
+// bitrate reading (e.g. a container bitrate that includes a video stream)
+// would otherwise be handed to the encoder as-is.
+//
+// Only codecs whose encoder hard-fails above the limit are listed here.
+// mp3 (libmp3lame) and aac both silently clamp an over-limit request instead
+// of erroring, so they don't need (and, for aac, can't correctly have as a
+// flat constant — its real ceiling scales with channels and sample rate) an
+// entry here.
+func codecMaxBitrate(codec string) int {
+	switch strings.ToLower(codec) {
+	case "opus":
+		// libopus rejects anything outside [500, 512000] bps outright
+		// (confirmed against ffmpeg 6.0's libopus: "The bit rate ... is
+		// unsupported. Please choose a value between 500 and 512000.").
+		return 512
+	}
+	return 0
+}
