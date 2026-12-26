@@ -106,7 +106,7 @@ func setLayout(files fstest.MapFS) {
 func scan() {
 	GinkgoHelper()
 	s := scanner.New(rctx, rds, events.NoopBroker(),
-		playlists.NewPlaylists(rds, artwork.NewUploader(rds)), metrics.NewNoopInstance())
+		playlists.NewPlaylists(rds, artwork.NewUploader(rds)), metrics.NewNoopInstance(), nil)
 	_, err := s.ScanAll(rctx, true)
 	Expect(err).ToNot(HaveOccurred())
 }

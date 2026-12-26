@@ -59,7 +59,7 @@ func BenchmarkScan(b *testing.B) {
 	ds := persistence.New(db.Db())
 	conf.Update(func(c *conf.Options) { c.DevExternalScanner = false })
 	s := scanner.New(b.Context(), ds, events.NoopBroker(),
-		playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance())
+		playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance(), nil)
 
 	fs := storagetest.FakeFS{}
 	storagetest.Register("fake", &fs)

@@ -15,6 +15,7 @@ import (
 	ppl "github.com/google/go-pipeline/pkg/pipeline"
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/consts"
+	"github.com/navidrome/navidrome/core/ffmpeg"
 	"github.com/navidrome/navidrome/core/lyrics"
 	"github.com/navidrome/navidrome/core/storage"
 	"github.com/navidrome/navidrome/db/sqlb"
@@ -26,7 +27,7 @@ import (
 	"github.com/navidrome/navidrome/utils/slice"
 )
 
-func createPhaseFolders(ctx context.Context, state *scanState, ds model.DataStore) *phaseFolders {
+func createPhaseFolders(ctx context.Context, state *scanState, ds model.DataStore, ff ffmpeg.FFmpeg) *phaseFolders {
 	var jobs []*scanJob
 
 	// Create scan jobs for all libraries
@@ -37,7 +38,7 @@ func createPhaseFolders(ctx context.Context, state *scanState, ds model.DataStor
 			targetFolders = state.targets[lib.ID]
 		}
 
-		job, err := newScanJob(ctx, ds, lib, state.fullScan, targetFolders)
+		job, err := newScanJob(ctx, ds, ff, lib, state.fullScan, targetFolders)
 		if err != nil {
 			log.Error(ctx, "Scanner: Error creating scan context", "lib", lib.Name, err)
 			state.sendError(err)
@@ -55,6 +56,7 @@ func createPhaseFolders(ctx context.Context, state *scanState, ds model.DataStor
 type scanJob struct {
 	lib              model.Library
 	fs               storage.MusicFS
+	ff               ffmpeg.FFmpeg
 	lastUpdates      map[string]model.FolderUpdateInfo // Update info of the DB folders in scope that the walk did not find yet
 	targetFolders    []string                          // Specific folders to scan (including all descendants)
 	prevAlbumPIDConf string                            // Album PID spec of the last finished scan, only when it differs from the current one
@@ -63,7 +65,7 @@ type scanJob struct {
 	numFolders       atomic.Int64
 }
 
-func newScanJob(ctx context.Context, ds model.DataStore, lib model.Library, fullScan bool, targetFolders []string) (*scanJob, error) {
+func newScanJob(ctx context.Context, ds model.DataStore, ff ffmpeg.FFmpeg, lib model.Library, fullScan bool, targetFolders []string) (*scanJob, error) {
 	// Get folder updates, optionally filtered to specific target folders
 	lastUpdates, err := ds.Folder().GetFolderUpdateInfo(ctx, lib, targetFolders...)
 	if err != nil {
@@ -104,6 +106,7 @@ func newScanJob(ctx context.Context, ds model.DataStore, lib model.Library, full
 	return &scanJob{
 		lib:              lib,
 		fs:               fsys,
+		ff:               ff,
 		lastUpdates:      lastUpdates,
 		targetFolders:    targetFolders,
 		prevAlbumPIDConf: prevAlbumPIDConf,
@@ -304,6 +307,7 @@ func (p *phaseFolders) loadTagsFromFiles(entry *folderEntry, toImport map[string
 		for filePath, info := range allInfo {
 			md := metadata.New(filePath, info)
 			track := md.ToMediaFile(p.ctx, entry.job.lib, entry.id)
+			correctMatroskaBitRate(p.ctx, entry.job.ff, &track, entry.job.lib.Path)
 			tracks = append(tracks, track)
 			for _, t := range track.Tags.FlattenAll() {
 				uniqueTags[t.ID] = t

@@ -47,6 +47,13 @@ type AudioProbeResult struct {
 
 type FFmpeg interface {
 	Transcode(ctx context.Context, opts TranscodeOptions) (io.ReadCloser, error)
+	// CopyAudioOnly stream-copies just the first audio stream of filePath into a
+	// Matroska wrapper — no re-encode, no video or subtitle streams. It exists to
+	// serve raw playback of containers (e.g. .mkv) that may carry a video stream
+	// alongside the audio. Unlike Transcode, this is not reachable through a
+	// client-requested format string or DB-customizable command — the intent is
+	// "raw" streaming, not a selectable transcoding target.
+	CopyAudioOnly(ctx context.Context, filePath string, offset int) (io.ReadCloser, error)
 	ExtractImage(ctx context.Context, path string) (io.ReadCloser, error)
 	ConvertAnimatedImage(ctx context.Context, reader io.Reader, maxSize int, quality int) (io.ReadCloser, error)
 	ProbeAudioStream(ctx context.Context, filePath string) (*AudioProbeResult, error)
@@ -66,8 +73,16 @@ func New() FFmpeg {
 var ErrAnimatedWebPUnsupported = errors.New("ffmpeg lacks libwebp_anim encoder — install an ffmpeg build with libwebp")
 
 const (
-	extractImageCmd     = "ffmpeg -i %s -map 0:v -map -0:V -vcodec copy -f image2pipe -"
-	probeAudioStreamCmd = "ffprobe -v error -select_streams a:0 -print_format json -show_streams -show_format %s"
+	extractImageCmd = "ffmpeg -i %s -map 0:v -map -0:V -vcodec copy -f image2pipe -"
+	// -select_streams is deliberately omitted: parseProbeOutput needs every stream
+	// visible (not just the first audio one) to tell a genuine video stream apart
+	// from an attached-picture cover, which decides whether format-level bit_rate
+	// is trustworthy as an audio-bitrate fallback -- see parseProbeOutput.
+	probeAudioStreamCmd = "ffprobe -v error -print_format json -show_streams -show_format %s"
+	// Used only as a second pass, when the file has a real video stream and the
+	// audio stream itself reports no bit_rate: sums the audio-only packet sizes
+	// so format-level bit_rate (which would include the video) is never used.
+	probeAudioPacketSizeCmd = "ffprobe -v error -select_streams a:0 -show_entries packet=size:format=duration -print_format json %s"
 )
 
 type ffmpeg struct{}
@@ -136,6 +151,21 @@ func (e *ffmpeg) ExtractImage(ctx context.Context, path string) (io.ReadCloser, 
 	return e.start(ctx, args)
 }
 
+func (e *ffmpeg) CopyAudioOnly(ctx context.Context, filePath string, offset int) (io.ReadCloser, error) {
+	if _, err := ffmpegCmd(); err != nil {
+		return nil, err
+	}
+	if err := fileExists(filePath); err != nil {
+		return nil, err
+	}
+	// Reuses the "mka" case of buildDynamicArgs (-map 0:a:0, stream-copy, matroska
+	// output) without going through the Format-string/DB-command dispatch in
+	// Transcode — "mka" here is purely an internal key into formatCodecMap/
+	// formatOutputMap, not a client-requestable transcoding target.
+	args := buildDynamicArgs(TranscodeOptions{Format: "mka", FilePath: filePath, Offset: offset})
+	return e.start(ctx, args)
+}
+
 func fileExists(path string) error {
 	s, err := os.Stat(path)
 	if err != nil {
@@ -162,9 +192,16 @@ func (e *ffmpeg) ProbeAudioStream(ctx context.Context, filePath string) (*AudioP
 	if err != nil {
 		return nil, &ProbeError{Path: filePath, Reason: probeClientReason(err, filePath), err: err}
 	}
-	result, err := parseProbeOutput(output)
+	result, needsPacketProbe, err := parseProbeOutput(output)
 	if err != nil {
 		return nil, &ProbeError{Path: filePath, Reason: err.Error(), err: err}
+	}
+	if needsPacketProbe {
+		if bitRate, err := e.probeAudioPacketBitRate(ctx, filePath); err != nil {
+			log.Debug(ctx, "Could not sum audio packet sizes for bit rate; leaving BitRate at 0", "path", filePath, err)
+		} else {
+			result.BitRate = bitRate
+		}
 	}
 	return result, nil
 }
@@ -236,21 +273,47 @@ type probeFormat struct {
 	BitRate string `json:"bit_rate"`
 }
 
-type probeStream struct {
-	CodecName        string `json:"codec_name"`
-	CodecType        string `json:"codec_type"`
-	Profile          string `json:"profile"`
-	SampleRate       string `json:"sample_rate"`
-	BitRate          string `json:"bit_rate"`
-	Channels         int    `json:"channels"`
-	BitsPerSample    int    `json:"bits_per_sample"`
-	BitsPerRawSample string `json:"bits_per_raw_sample"`
+type probeDisposition struct {
+	AttachedPic int `json:"attached_pic"`
 }
 
-func parseProbeOutput(data []byte) (*AudioProbeResult, error) {
+type probeStream struct {
+	CodecName        string            `json:"codec_name"`
+	CodecType        string            `json:"codec_type"`
+	Profile          string            `json:"profile"`
+	SampleRate       string            `json:"sample_rate"`
+	BitRate          string            `json:"bit_rate"`
+	Channels         int               `json:"channels"`
+	BitsPerSample    int               `json:"bits_per_sample"`
+	BitsPerRawSample string            `json:"bits_per_raw_sample"`
+	Disposition      *probeDisposition `json:"disposition,omitempty"`
+}
+
+// isRealVideo reports whether s is actual video content rather than an
+// attached-picture cover (the disposition ffprobe/ffmpeg themselves use to
+// mark a cover-art stream).
+func (s probeStream) isRealVideo() bool {
+	return s.CodecType == "video" && (s.Disposition == nil || s.Disposition.AttachedPic == 0)
+}
+
+// parseProbeOutput extracts the first audio stream's properties from ffprobe
+// JSON. The returned bool is true when the audio stream itself reported no
+// bit_rate AND the file also carries a genuine (non-cover-art) video stream —
+// in that case format-level bit_rate would be the whole file's, not just the
+// audio's, so the caller must measure the audio track's real bit rate another
+// way (see probeAudioPacketBitRate) instead of trusting it.
+func parseProbeOutput(data []byte) (*AudioProbeResult, bool, error) {
 	var output probeOutput
 	if err := json.Unmarshal(data, &output); err != nil {
-		return nil, fmt.Errorf("parsing ffprobe output: %w", err)
+		return nil, false, fmt.Errorf("parsing ffprobe output: %w", err)
+	}
+
+	hasRealVideo := false
+	for _, s := range output.Streams {
+		if s.isRealVideo() {
+			hasRealVideo = true
+			break
+		}
 	}
 
 	for _, s := range output.Streams {
@@ -282,17 +345,65 @@ func parseProbeOutput(data []byte) (*AudioProbeResult, error) {
 			bps, _ := strconv.Atoi(s.BitRate)
 			result.BitRate = bps / 1000
 		}
+		if result.BitRate > 0 {
+			return result, false, nil
+		}
 
-		// Fallback to format-level bit_rate (needed for FLAC, Opus, etc.)
-		if result.BitRate == 0 && output.Format.BitRate != "" {
+		// The audio stream itself has no bit_rate. Format-level bit_rate is only
+		// a safe stand-in when there's no real video stream to inflate it (e.g.
+		// FLAC/Opus with just an attached-picture cover); otherwise the caller
+		// must probe the audio packets directly.
+		if hasRealVideo {
+			return result, true, nil
+		}
+		if output.Format.BitRate != "" {
 			bps, _ := strconv.Atoi(output.Format.BitRate)
 			result.BitRate = bps / 1000
 		}
-
-		return result, nil
+		return result, false, nil
 	}
 
-	return nil, errors.New("no audio stream found in ffprobe output")
+	return nil, false, errors.New("no audio stream found in ffprobe output")
+}
+
+type probePacketsOutput struct {
+	Packets []struct {
+		Size string `json:"size"`
+	} `json:"packets"`
+	Format struct {
+		Duration string `json:"duration"`
+	} `json:"format"`
+}
+
+// parsePacketBitRate sums an audio stream's packet sizes and divides by the
+// container duration, giving the audio track's real average bit rate without
+// any video stream's bytes mixed in.
+func parsePacketBitRate(data []byte) (int, error) {
+	var output probePacketsOutput
+	if err := json.Unmarshal(data, &output); err != nil {
+		return 0, fmt.Errorf("parsing ffprobe packet output: %w", err)
+	}
+	duration, err := strconv.ParseFloat(output.Format.Duration, 64)
+	if err != nil || duration <= 0 {
+		return 0, fmt.Errorf("missing or invalid duration in ffprobe packet output")
+	}
+	var totalBytes int64
+	for _, p := range output.Packets {
+		n, _ := strconv.ParseInt(p.Size, 10, 64)
+		totalBytes += n
+	}
+	return int(float64(totalBytes) * 8 / duration / 1000), nil
+}
+
+func (e *ffmpeg) probeAudioPacketBitRate(ctx context.Context, filePath string) (int, error) {
+	args := createFFmpegCommand(probeAudioPacketSizeCmd, filePath, 0, 0)
+	log.Trace(ctx, "Executing ffprobe packet-size command", "args", args)
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...) // #nosec
+	output, err := cmd.Output()
+	if err != nil {
+		return 0, fmt.Errorf("running ffprobe packet probe on %q: %w", filePath, err)
+	}
+	return parsePacketBitRate(output)
 }
 
 func (e *ffmpeg) CmdPath() (string, error) {
@@ -455,11 +566,14 @@ func buildDynamicArgs(opts TranscodeOptions) []string {
 	if enc.codec != "" {
 		args = append(args, "-c:a", enc.codec)
 	}
+	isStreamCopy := enc.codec == "copy"
 
-	if opts.BitRate > 0 {
+	if opts.BitRate > 0 && !isStreamCopy {
 		args = append(args, "-b:a", strconv.Itoa(opts.BitRate)+"k")
 	}
-	args = injectDynamicAudioFlags(args, opts)
+	if !isStreamCopy {
+		args = injectDynamicAudioFlags(args, opts)
+	}
 
 	args = append(args, "-v", "0")
 

@@ -132,7 +132,7 @@ func Init(ctx context.Context) func() {
 		log.Info(ctx, "Upgrading DB Schema to latest version")
 	}
 	goose.SetLogger(&logAdapter{ctx: ctx, silent: schemaEmpty})
-	err = goose.UpContext(ctx, db, migrationsFolder)
+	err = goose.UpContext(ctx, db, migrationsFolder, goose.WithAllowMissing())
 	if err != nil {
 		log.Fatal(ctx, "Failed to apply new migrations", err)
 	}

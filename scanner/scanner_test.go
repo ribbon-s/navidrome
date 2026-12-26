@@ -72,7 +72,7 @@ var _ = Describe("Scanner", func() {
 		persistencetest.SetLibraries(ctx, ds, "fake:///music")
 
 		s = scanner.New(ctx, ds, events.NoopBroker(),
-			playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance())
+			playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance(), nil)
 
 		lib = model.Library{ID: 1, Name: "Fake Library", Path: "fake:///music"}
 		Expect(ds.Library().Put(ctx, &lib)).To(Succeed())
@@ -1425,7 +1425,7 @@ var _ = Describe("Scanner", func() {
 			createFS(files)
 			busyDS = &busyPersistDS{DataStore: ds}
 			s = scanner.New(ctx, busyDS, events.NoopBroker(),
-				playlists.NewPlaylists(busyDS, artwork.NewUploader(busyDS)), metrics.NewNoopInstance())
+				playlists.NewPlaylists(busyDS, artwork.NewUploader(busyDS)), metrics.NewNoopInstance(), nil)
 		})
 
 		It("gives up and stops walking the library when the database stays busy", func() {

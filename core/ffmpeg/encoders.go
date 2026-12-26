@@ -33,6 +33,7 @@ var encoders = map[string]Encoder{
 		sampleRates: []int{8000, 12000, 16000, 24000, 48000},
 	},
 	"flac": {codec: "flac", muxer: "flac", lossless: true, maxChannels: 8},
+	"mka":  {codec: "copy", muxer: "matroska"},
 	"alac": {lossless: true},
 	"wav":  {lossless: true},
 	"aiff": {lossless: true},

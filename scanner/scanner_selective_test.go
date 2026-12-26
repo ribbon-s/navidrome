@@ -50,7 +50,7 @@ var _ = Describe("ScanFolders", func() {
 		persistencetest.SetLibraries(ctx, ds, "fake:///music")
 
 		s = scanner.New(ctx, ds, events.NoopBroker(),
-			playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance())
+			playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance(), nil)
 
 		lib = model.Library{ID: 1, Name: "Fake Library", Path: "fake:///music"}
 		Expect(ds.Library().Put(ctx, &lib)).To(Succeed())

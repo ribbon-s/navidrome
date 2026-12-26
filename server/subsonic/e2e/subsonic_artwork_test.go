@@ -110,7 +110,7 @@ var _ = Describe("Artwork Serving", Ordered, func() {
 		Expect(ds.User().SetUserLibraries(ctx, regularUser.ID, nil)).To(Succeed())
 
 		s := scanner.New(ctx, ds, events.NoopBroker(),
-			playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance())
+			playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance(), nil)
 		_, err := s.ScanAll(ctx, true)
 		Expect(err).ToNot(HaveOccurred())
 
@@ -250,7 +250,7 @@ var _ = Describe("Artwork Serving", Ordered, func() {
 func buildArtworkRouter(art artwork.Artwork) *subsonic.Router {
 	decider := stream.NewTranscodeDecider(ds, harness.NoopFFmpeg{})
 	s := scanner.New(ctx, ds, events.NoopBroker(),
-		playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance())
+		playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance(), nil)
 	return subsonic.New(
 		ds, art, streamerSpy, noopArchiver{}, core.NewPlayers(ds), noopProvider{}, s,
 		events.NoopBroker(), playlists.NewPlaylists(ds, artwork.NewUploader(ds)),

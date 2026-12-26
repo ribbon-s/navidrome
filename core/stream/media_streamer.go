@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -54,6 +55,10 @@ type streamJob struct {
 	bitDepth   int
 	channels   int
 	offset     int
+	// copyAudioOnly routes this job through ffmpeg.CopyAudioOnly instead of the
+	// normal LookupTranscodeCommand+Transcode path. Set only for raw streaming of
+	// a Matroska source; it is not reachable via a client-requested format string.
+	copyAudioOnly bool
 }
 
 func (j *streamJob) Key() string {
@@ -83,6 +88,18 @@ func (ms *mediaStreamer) NewStream(ctx context.Context, mf *model.MediaFile, req
 	s := &Stream{ctx: ctx, mf: mf, format: format, bitRate: bitRate, offset: req.Offset}
 	filePath := mf.AbsolutePath()
 
+	// A Matroska source (.mkv) may carry a video stream alongside the audio
+	// (e.g. a music video), which a byte-for-byte raw passthrough would hand
+	// straight to the client. Route it through a lossless audio-only copy-remux
+	// instead, so "raw" still means "no re-encode" without leaking the video
+	// stream. This is internal to the raw path — there is no client-selectable
+	// format for it.
+	rawMatroskaAudio := format == "raw" && strings.EqualFold(mf.Suffix, "mkv")
+	if rawMatroskaAudio {
+		format = "mka"
+		s.format = format
+	}
+
 	if format == "raw" {
 		log.Debug(ctx, "Streaming RAW file", "id", mf.ID, "path", filePath,
 			"requestBitrate", req.BitRate, "requestFormat", req.Format, "requestOffset", req.Offset,
@@ -99,15 +116,16 @@ func (ms *mediaStreamer) NewStream(ctx context.Context, mf *model.MediaFile, req
 	}
 
 	job := &streamJob{
-		ms:         ms,
-		mf:         mf,
-		filePath:   filePath,
-		format:     format,
-		bitRate:    bitRate,
-		sampleRate: req.SampleRate,
-		bitDepth:   req.BitDepth,
-		channels:   req.Channels,
-		offset:     req.Offset,
+		ms:            ms,
+		mf:            mf,
+		filePath:      filePath,
+		format:        format,
+		bitRate:       bitRate,
+		sampleRate:    req.SampleRate,
+		bitDepth:      req.BitDepth,
+		channels:      req.Channels,
+		offset:        req.Offset,
+		copyAudioOnly: rawMatroskaAudio,
 	}
 	r, err := ms.cache.Get(ctx, job)
 	if err != nil {
@@ -272,10 +290,14 @@ func NewTranscodingCache() TranscodingCache {
 		consts.TranscodingCacheDir, consts.DefaultTranscodingCacheMaxItems,
 		func(ctx context.Context, arg cache.Item) (io.Reader, error) {
 			job := arg.(*streamJob)
-			command := LookupTranscodeCommand(ctx, job.ms.ds, job.format)
-			if command == "" {
-				log.Error(ctx, "No transcoding command available", "format", job.format)
-				return nil, os.ErrInvalid
+
+			var command string
+			if !job.copyAudioOnly {
+				command = LookupTranscodeCommand(ctx, job.ms.ds, job.format)
+				if command == "" {
+					log.Error(ctx, "No transcoding command available", "format", job.format)
+					return nil, os.ErrInvalid
+				}
 			}
 
 			release, err := job.ms.limiter.Acquire(ctx, limiterKey(ctx))
@@ -306,17 +328,22 @@ func NewTranscodingCache() TranscodingCache {
 				transcodingCtx = request.AddValues(context.Background(), ctx)
 			}
 
-			out, err := job.ms.transcoder.Transcode(transcodingCtx, ffmpeg.TranscodeOptions{
-				Command:    command,
-				Format:     job.format,
-				FilePath:   job.filePath,
-				BitRate:    job.bitRate,
-				SampleRate: job.sampleRate,
-				BitDepth:   job.bitDepth,
-				Channels:   job.channels,
-				Offset:     job.offset,
-				Duration:   job.mf.Duration,
-			})
+			var out io.ReadCloser
+			if job.copyAudioOnly {
+				out, err = job.ms.transcoder.CopyAudioOnly(transcodingCtx, job.filePath, job.offset)
+			} else {
+				out, err = job.ms.transcoder.Transcode(transcodingCtx, ffmpeg.TranscodeOptions{
+					Command:    command,
+					Format:     job.format,
+					FilePath:   job.filePath,
+					BitRate:    job.bitRate,
+					SampleRate: job.sampleRate,
+					BitDepth:   job.bitDepth,
+					Channels:   job.channels,
+					Offset:     job.offset,
+					Duration:   job.mf.Duration,
+				})
+			}
 			if err != nil {
 				release()
 				log.Error(ctx, "Error starting transcoder", "id", job.mf.ID, err)

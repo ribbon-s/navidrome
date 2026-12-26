@@ -52,4 +52,25 @@ var _ = Describe("Codec", func() {
 			Expect(normalizeProbeCodec("DSD_LSBF_PLANAR")).To(Equal("dsd"))
 		})
 	})
+
+	Describe("codecMaxBitrate", func() {
+		It("returns 512 for opus", func() {
+			Expect(codecMaxBitrate("opus")).To(Equal(512))
+		})
+
+		It("is case-insensitive", func() {
+			Expect(codecMaxBitrate("OPUS")).To(Equal(512))
+		})
+
+		It("returns 0 for codecs whose encoder self-clamps instead of erroring", func() {
+			Expect(codecMaxBitrate("mp3")).To(Equal(0))
+			Expect(codecMaxBitrate("aac")).To(Equal(0))
+		})
+
+		It("returns 0 for codecs with no hard limit", func() {
+			Expect(codecMaxBitrate("flac")).To(Equal(0))
+			Expect(codecMaxBitrate("vorbis")).To(Equal(0))
+			Expect(codecMaxBitrate("")).To(Equal(0))
+		})
+	})
 })

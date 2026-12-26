@@ -196,6 +196,26 @@ var _ = Describe("ffmpeg", func() {
 			Expect(args).ToNot(ContainElement("-sample_fmt"))
 		})
 
+		It("builds CopyAudioOnly's args (format 'mka') as a plain stream copy, ignoring bitrate/samplerate/channels", func() {
+			args := buildDynamicArgs(TranscodeOptions{
+				Format:     "mka",
+				FilePath:   "/music/file.mkv",
+				BitRate:    256,
+				SampleRate: 48000,
+				Channels:   2,
+				BitDepth:   24,
+			})
+			Expect(args).To(Equal([]string{
+				"ffmpeg", "-i", "/music/file.mkv",
+				"-map", "0:a:0",
+				"-map_metadata", "0", "-map_metadata", "0:s:a:0",
+				"-c:a", "copy",
+				"-v", "0",
+				"-f", "matroska",
+				"-",
+			}))
+		})
+
 		DescribeTable("omits -sample_fmt for lossy formats even when bit depth >= 16",
 			func(format string, bitRate int) {
 				args := buildDynamicArgs(TranscodeOptions{
@@ -326,14 +346,17 @@ var _ = Describe("ffmpeg", func() {
 
 	Describe("parseProbeOutput", func() {
 		It("parses MP3 with embedded artwork (real ffprobe output)", func() {
-			// Real: MP3 file with mjpeg artwork stream after audio
+			// Real: MP3 file with mjpeg artwork stream after audio. The artwork
+			// stream carries attached_pic=1, same as real ffprobe output for a cover.
 			data := []byte(`{"streams":[` +
 				`{"index":0,"codec_name":"mp3","codec_long_name":"MP3 (MPEG audio layer 3)","codec_type":"audio",` +
 				`"sample_fmt":"fltp","sample_rate":"44100","channels":2,"channel_layout":"stereo",` +
 				`"bits_per_sample":0,"bit_rate":"198314","tags":{"encoder":"LAME3.99r"}},` +
-				`{"index":1,"codec_name":"mjpeg","codec_type":"video","profile":"Baseline","width":400,"height":400}]}`)
-			result, err := parseProbeOutput(data)
+				`{"index":1,"codec_name":"mjpeg","codec_type":"video","profile":"Baseline","width":400,"height":400,` +
+				`"disposition":{"attached_pic":1}}]}`)
+			result, needsPacketProbe, err := parseProbeOutput(data)
 			Expect(err).ToNot(HaveOccurred())
+			Expect(needsPacketProbe).To(BeFalse())
 			Expect(result.Codec).To(Equal("mp3"))
 			Expect(result.Profile).To(BeEmpty()) // MP3 has no profile field
 			Expect(result.SampleRate).To(Equal(44100))
@@ -350,8 +373,9 @@ var _ = Describe("ffmpeg", func() {
 				`"profile":"HE-AACv2","codec_type":"audio","sample_fmt":"fltp",` +
 				`"sample_rate":"48000","channels":2,"channel_layout":"stereo",` +
 				`"bits_per_sample":0,"bit_rate":"55999"}]}`)
-			result, err := parseProbeOutput(data)
+			result, needsPacketProbe, err := parseProbeOutput(data)
 			Expect(err).ToNot(HaveOccurred())
+			Expect(needsPacketProbe).To(BeFalse())
 			Expect(result.Codec).To(Equal("aac"))
 			Expect(result.Profile).To(Equal("HE-AACv2"))
 			Expect(result.SampleRate).To(Equal(48000))
@@ -361,15 +385,18 @@ var _ = Describe("ffmpeg", func() {
 
 		It("parses FLAC using bits_per_raw_sample and format-level bit_rate (real ffprobe output)", func() {
 			// Real: FLAC reports bit depth in bits_per_raw_sample, not bits_per_sample.
-			// Stream-level bit_rate is absent; format-level bit_rate is used as fallback.
+			// Stream-level bit_rate is absent; format-level bit_rate is used as fallback
+			// because the only "video" stream is an attached-picture cover.
 			data := []byte(`{"streams":[` +
 				`{"index":0,"codec_name":"flac","codec_long_name":"FLAC (Free Lossless Audio Codec)",` +
 				`"codec_type":"audio","sample_fmt":"s16","sample_rate":"44100","channels":2,` +
 				`"channel_layout":"stereo","bits_per_sample":0,"bits_per_raw_sample":"16"},` +
-				`{"index":1,"codec_name":"mjpeg","codec_type":"video","profile":"Baseline"}],` +
+				`{"index":1,"codec_name":"mjpeg","codec_type":"video","profile":"Baseline",` +
+				`"disposition":{"attached_pic":1}}],` +
 				`"format":{"bit_rate":"906900"}}`)
-			result, err := parseProbeOutput(data)
+			result, needsPacketProbe, err := parseProbeOutput(data)
 			Expect(err).ToNot(HaveOccurred())
+			Expect(needsPacketProbe).To(BeFalse())
 			Expect(result.Codec).To(Equal("flac"))
 			Expect(result.SampleRate).To(Equal(44100))
 			Expect(result.BitDepth).To(Equal(16)) // from bits_per_raw_sample
@@ -383,8 +410,9 @@ var _ = Describe("ffmpeg", func() {
 				`{"index":0,"codec_name":"pcm_s16le","codec_long_name":"PCM signed 16-bit little-endian",` +
 				`"codec_type":"audio","sample_fmt":"s16","sample_rate":"44100","channels":2,` +
 				`"bits_per_sample":16,"bit_rate":"1411200"}]}`)
-			result, err := parseProbeOutput(data)
+			result, needsPacketProbe, err := parseProbeOutput(data)
 			Expect(err).ToNot(HaveOccurred())
+			Expect(needsPacketProbe).To(BeFalse())
 			Expect(result.Codec).To(Equal("pcm_s16le"))
 			Expect(result.SampleRate).To(Equal(44100))
 			Expect(result.Channels).To(Equal(2))
@@ -394,14 +422,14 @@ var _ = Describe("ffmpeg", func() {
 
 		It("skips video-only streams", func() {
 			data := []byte(`{"streams":[{"index":0,"codec_name":"mjpeg","codec_type":"video","profile":"Baseline"}]}`)
-			_, err := parseProbeOutput(data)
+			_, _, err := parseProbeOutput(data)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("no audio stream"))
 		})
 
 		It("returns error for invalid JSON", func() {
 			data := []byte(`not json`)
-			_, err := parseProbeOutput(data)
+			_, _, err := parseProbeOutput(data)
 			Expect(err).To(HaveOccurred())
 		})
 
@@ -412,8 +440,9 @@ var _ = Describe("ffmpeg", func() {
 				`"sample_rate":"44100","channels":2,"bits_per_sample":0,` +
 				`"bit_rate":"1011003","bits_per_raw_sample":"16"}],` +
 				`"format":{"bit_rate":"1050000"}}`)
-			result, err := parseProbeOutput(data)
+			result, needsPacketProbe, err := parseProbeOutput(data)
 			Expect(err).ToNot(HaveOccurred())
+			Expect(needsPacketProbe).To(BeFalse())
 			Expect(result.BitRate).To(Equal(1011)) // stream-level: 1011003 bps -> 1011 kbps (not format's 1050)
 		})
 
@@ -422,8 +451,9 @@ var _ = Describe("ffmpeg", func() {
 				`{"index":0,"codec_name":"flac","codec_type":"audio","sample_fmt":"s16",` +
 				`"sample_rate":"44100","channels":2,"bits_per_sample":0,"bits_per_raw_sample":"16"}],` +
 				`"format":{}}`)
-			result, err := parseProbeOutput(data)
+			result, needsPacketProbe, err := parseProbeOutput(data)
 			Expect(err).ToNot(HaveOccurred())
+			Expect(needsPacketProbe).To(BeFalse())
 			Expect(result.BitRate).To(Equal(0))
 		})
 
@@ -431,9 +461,60 @@ var _ = Describe("ffmpeg", func() {
 			data := []byte(`{"streams":[{"index":0,"codec_name":"flac",` +
 				`"codec_type":"audio","profile":"unknown","sample_rate":"44100",` +
 				`"channels":2,"bits_per_sample":0}]}`)
-			result, err := parseProbeOutput(data)
+			result, needsPacketProbe, err := parseProbeOutput(data)
 			Expect(err).ToNot(HaveOccurred())
+			Expect(needsPacketProbe).To(BeFalse())
 			Expect(result.Profile).To(BeEmpty())
+		})
+
+		It("requests a packet probe for a real video stream with no stream-level audio bit_rate", func() {
+			// This is the YouTube-MKV case: Opus audio muxed with an actual h264
+			// video track (not a cover), and Matroska doesn't store per-track
+			// bit_rate — so format.bit_rate (video+audio combined) must not be used.
+			data := []byte(`{"streams":[` +
+				`{"index":0,"codec_name":"h264","codec_type":"video","width":1920,"height":1080},` +
+				`{"index":1,"codec_name":"opus","codec_type":"audio","sample_fmt":"fltp",` +
+				`"sample_rate":"48000","channels":2,"bits_per_sample":0}],` +
+				`"format":{"bit_rate":"5717000"}}`)
+			result, needsPacketProbe, err := parseProbeOutput(data)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(needsPacketProbe).To(BeTrue())
+			Expect(result.Codec).To(Equal("opus"))
+			Expect(result.BitRate).To(Equal(0)) // not the inflated 5717 format-level value
+		})
+
+		It("still uses the stream-level bit_rate even with a real video stream present", func() {
+			data := []byte(`{"streams":[` +
+				`{"index":0,"codec_name":"h264","codec_type":"video","width":1920,"height":1080},` +
+				`{"index":1,"codec_name":"aac","codec_type":"audio","sample_fmt":"fltp",` +
+				`"sample_rate":"48000","channels":2,"bits_per_sample":0,"bit_rate":"192000"}],` +
+				`"format":{"bit_rate":"5717000"}}`)
+			result, needsPacketProbe, err := parseProbeOutput(data)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(needsPacketProbe).To(BeFalse())
+			Expect(result.BitRate).To(Equal(192))
+		})
+	})
+
+	Describe("parsePacketBitRate", func() {
+		It("sums packet sizes and divides by duration", func() {
+			data := []byte(`{"packets":[{"size":"1000"},{"size":"2000"},{"size":"1500"}],` +
+				`"format":{"duration":"10.0"}}`)
+			bitRate, err := parsePacketBitRate(data)
+			Expect(err).ToNot(HaveOccurred())
+			// (1000+2000+1500) bytes * 8 / 10s / 1000 = 3.6 -> 3 kbps
+			Expect(bitRate).To(Equal(3))
+		})
+
+		It("errors when duration is missing", func() {
+			data := []byte(`{"packets":[{"size":"1000"}],"format":{}}`)
+			_, err := parsePacketBitRate(data)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("errors for invalid JSON", func() {
+			_, err := parsePacketBitRate([]byte(`not json`))
+			Expect(err).To(HaveOccurred())
 		})
 	})
 

@@ -28,7 +28,7 @@ var _ = Describe("Controller", func() {
 	Describe("Status", func() {
 		BeforeEach(func() {
 			ds = persistence.New(db.Db())
-			ctrl = scanner.New(ctx, ds, events.NoopBroker(), playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance())
+			ctrl = scanner.New(ctx, ds, events.NoopBroker(), playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance(), nil)
 		})
 
 		It("includes scan type and error in status", func() {
@@ -97,8 +97,8 @@ var _ = Describe("GetInstance", func() {
 		ds := persistence.New(db.Db())
 		pls := playlists.NewPlaylists(ds, artwork.NewUploader(ds))
 		ctx := context.WithoutCancel(GinkgoT().Context())
-		a := scanner.GetInstance(ctx, ds, events.NoopBroker(), pls, metrics.NewNoopInstance())
-		b := scanner.GetInstance(ctx, ds, events.NoopBroker(), pls, metrics.NewNoopInstance())
+		a := scanner.GetInstance(ctx, ds, events.NoopBroker(), pls, metrics.NewNoopInstance(), nil)
+		b := scanner.GetInstance(ctx, ds, events.NoopBroker(), pls, metrics.NewNoopInstance(), nil)
 		Expect(a).To(BeIdenticalTo(b))
 	})
 })

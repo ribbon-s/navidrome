@@ -290,6 +290,14 @@ func (s *deciderService) computeTranscodedStream(ctx context.Context, src *Detai
 		return nil, ""
 	}
 
+	// Clamp to the encoder's hard limit. computeBitrate can carry an inflated
+	// src.Bitrate straight through (e.g. a lossy-to-lossy transcode, or a
+	// container bitrate that includes a video stream); handing that to the
+	// encoder unclamped fails the transcode outright rather than degrading.
+	if maxBitrate := codecMaxBitrate(ts.Codec); maxBitrate > 0 && ts.Bitrate > maxBitrate {
+		ts.Bitrate = maxBitrate
+	}
+
 	// Apply MaxAudioChannels from the transcoding profile. Compare against the
 	// already-clamped ts.Channels (not src.Channels) so the codec hard limit
 	// applied above is never raised by a looser profile setting.

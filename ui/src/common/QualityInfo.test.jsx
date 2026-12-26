@@ -60,6 +60,18 @@ describe('<QualityInfo />', () => {
     render(<QualityInfo record={info} />)
     expect(screen.getByText('MP3 320')).toBeInTheDocument()
   })
+  it('only renders suffix for MKV, regardless of bitrate', () => {
+    // MKV's reported bitRate can be the whole container's (video+audio), not
+    // just the audio's, so it's never trustworthy enough to show.
+    const info = { suffix: 'MKV', bitRate: 5717 }
+    render(<QualityInfo record={info} />)
+    expect(screen.getByText('MKV')).toBeInTheDocument()
+  })
+  it('only renders suffix for MKA, regardless of bitrate', () => {
+    const info = { suffix: 'MKA', bitRate: 1273 }
+    render(<QualityInfo record={info} />)
+    expect(screen.getByText('MKA')).toBeInTheDocument()
+  })
   it('only render suffix and bitrate for lossy formats', () => {
     const info = {
       suffix: 'MP3',

@@ -78,7 +78,7 @@ func SetupDB(ctx context.Context, users ...*model.User) *DB {
 	Expect(persistencetest.Snapshot(ctx, h.UnscannedSnapshotPath)).To(Succeed())
 
 	s := scanner.New(ctx, ds, events.NoopBroker(),
-		playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance())
+		playlists.NewPlaylists(ds, artwork.NewUploader(ds)), metrics.NewNoopInstance(), nil)
 	_, err := s.ScanAll(ctx, true)
 	Expect(err).ToNot(HaveOccurred())
 
@@ -131,6 +131,10 @@ func (s *SpyStreamer) NewStream(_ context.Context, mf *model.MediaFile, req stre
 
 // NoopFFmpeg implements ffmpeg.FFmpeg; transcoding never actually runs in e2e.
 type NoopFFmpeg struct{}
+
+func (NoopFFmpeg) CopyAudioOnly(context.Context, string, int) (io.ReadCloser, error) {
+	return nil, errors.New("noop ffmpeg")
+}
 
 func (NoopFFmpeg) Transcode(context.Context, ffmpeg.TranscodeOptions) (io.ReadCloser, error) {
 	return nil, errors.New("noop ffmpeg: transcode not supported")

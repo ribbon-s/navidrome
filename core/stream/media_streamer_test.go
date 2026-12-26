@@ -47,6 +47,9 @@ var _ = Describe("MediaStreamer", func() {
 		Expect(ds.MediaFile().Put(ctx, &model.MediaFile{
 			ID: "123", LibraryID: model.DefaultLibraryID, Path: "tests/fixtures/test.mp3", Suffix: "mp3", BitRate: 128, Duration: 257.0,
 		})).To(Succeed())
+		Expect(ds.MediaFile().Put(ctx, &model.MediaFile{
+			ID: "456", LibraryID: model.DefaultLibraryID, Path: "tests/fixtures/test.mkv", Suffix: "mkv", BitRate: 128, Duration: 257.0,
+		})).To(Succeed())
 		testCache := stream.NewTranscodingCache()
 		Eventually(func() bool { return testCache.Available(ctx) }, 10*time.Second).Should(BeTrue())
 		streamer = stream.NewMediaStreamer(ds, ffmpeg, testCache)
@@ -72,6 +75,20 @@ var _ = Describe("MediaStreamer", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(s.Seekable()).To(BeTrue())
 		})
+		It("routes raw .mkv requests through the audio-only copy-remux instead of a plain file open", func() {
+			mkv, err := ds.MediaFile().Get(ctx, "456")
+			Expect(err).ToNot(HaveOccurred())
+
+			s, err := streamer.NewStream(ctx, mkv, stream.Request{Format: "raw"})
+			Expect(err).ToNot(HaveOccurred())
+			defer s.Close()
+			Expect(s.Seekable()).To(BeFalse())
+			Expect(s.Name()).To(HaveSuffix(".mka"))
+
+			// No estimate: the copied audio does not match a bit-rate guess, so the length is left unknown.
+			Expect(s.EstimatedContentLength()).To(BeZero())
+		})
+
 		It("returns a NON seekable stream if transcode is required", func() {
 			s, err := streamer.NewStream(ctx, mf, stream.Request{Format: "mp3", BitRate: 64})
 			Expect(err).ToNot(HaveOccurred())
